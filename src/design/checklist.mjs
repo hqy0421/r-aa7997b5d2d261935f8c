@@ -22,7 +22,8 @@ export function checklistPoints(plan, report, options) {
   const lookup = new Map(plan.strings.map(entry => [entry.id, entry.number]));
   return report.rows.filter(part => part.fret >= first && part.fret <= last).flatMap(row =>
     row.cells.filter(cell => picked.has(cell.stringId) &&
-      (options.mode !== "outliers" || cell.status === "fail" || cell.status === "outside")).map(cell => ({
+      (options.mode !== "outliers" || cell.status === "fail" || cell.status === "outside"
+        || cell.status === "full" || cell.status === "cross")).map(cell => ({
       key: measurementKey(cell.stringId, row.fret), fret: row.fret, stringId: cell.stringId, number: lookup.get(cell.stringId),
       target: cell.idealX, current: cell.measuredX, done: false, finding: "",
     })));

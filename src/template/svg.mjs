@@ -1,6 +1,16 @@
+import { stringY } from '../geometry/plan.mjs';
+
 const margin = 12;
 const ruleLength = 100;
 const precision = (value) => Number(value.toFixed(6));
+
+const bandColors = {
+  pass: '#285b49',
+  full: '#a34237',
+  cross: '#b75928',
+  partial: '#8a6d1f',
+  outside: '#a34237',
+};
 
 function line(x1, y1, x2, y2, attributes = '') {
   return `<line x1="${precision(x1)}" y1="${precision(y1)}" x2="${precision(x2)}" y2="${precision(y2)}" ${attributes}/>`;
@@ -32,14 +42,54 @@ const drawingStyle = `
   text { fill: #162422; font: 3.4px system-ui, sans-serif }
 `;
 
-export function previewSvg(plan) {
+// 仅用于屏幕预览：把已录的平冠接触带两端画在对应弦路上，不进入 1:1 纸样。
+export function bandOverlay(plan, report) {
+  if (!report) return '';
+  const byId = new Map(plan.strings.map((string) => [string.id, string]));
+  const groups = [];
+  for (const row of report.rows) {
+    for (const cell of row.cells) {
+      if (cell.mode !== 'band' || !cell.band) continue;
+      const string = byId.get(cell.stringId);
+      if (!string) continue;
+      const key = `${cell.stringId}:${row.fret}`;
+      const ends = ['nut', 'bridge'].map((side) => {
+        const end = cell.band.ends[side];
+        if (!end) return null;
+        return { side, x: end.measuredX, y: stringY(string, end.measuredX), status: end.status };
+      }).filter(Boolean);
+      const color = bandColors[cell.status] ?? '#555';
+      const active = cell.status;
+      const parts = [`<g class="band-group band-${active}" data-band-key="${key}" pointer-events="none">`];
+      const [nut, bridge] = ends;
+      if (nut && bridge) {
+        parts.push(`<line class="band-seg" x1="${precision(nut.x)}" y1="${precision(nut.y)}" x2="${precision(bridge.x)}" y2="${precision(bridge.y)}"
+          stroke="${color}" stroke-width="0.85" stroke-linecap="round" opacity="0.85"/>`);
+      }
+      for (const end of ends) {
+        const endColor = end.status === 'pass' ? bandColors.pass
+          : end.status === 'outside' ? '#a34237' : '#b75928';
+        parts.push(`<circle class="band-end band-end-${end.status}" cx="${precision(end.x)}" cy="${precision(end.y)}" r="0.62"
+          fill="${endColor}" stroke="#fffefa" stroke-width="0.18"/>`);
+      }
+      parts.push('</g>');
+      groups.push(parts.join(''));
+    }
+  }
+  return groups.join('');
+}
+
+export function previewSvg(plan, report = null) {
   const y = Math.max(plan.nutWidth, plan.endWidth) / 2 + margin;
   return `<svg viewBox="-${margin} -${y} ${precision(plan.endX + margin * 2)} ${y * 2}"
       role="img" aria-label="可点击弦品交点的指板俯视图">
     <style>${drawingStyle}
       .outline { fill: #e9f1e8 } .crossing { fill: transparent; cursor: pointer }
       .crossing:hover, .crossing.active { fill: #ac4a20 }
-    </style>${boardMarks(plan, true)}</svg>`;
+      .band-group .band-seg { transition: stroke-width .12s }
+      .band-group.active .band-seg { stroke-width: 1.5; opacity: 1 }
+      .band-group.active .band-end { r: 0.95 }
+    </style>${boardMarks(plan, true)}${bandOverlay(plan, report)}</svg>`;
 }
 
 export function templateSvg(plan) {

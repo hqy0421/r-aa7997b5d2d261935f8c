@@ -77,19 +77,34 @@
             <div class="reading-grid">
               <label>品位 <select id="fret"></select></label>
               <label>弦号 <select id="string"></select></label>
-              <label>实测 X · mm <input id="reading-x" type="number" min="0" max="1300" step="any" required inputmode="decimal"></label>
+              <label class="end-field" for="reading-nut">
+                <span class="end-label">接触带 · 靠枕端 X · mm</span>
+                <input id="reading-nut" type="number" min="0" max="1300" step="any" inputmode="decimal" placeholder="靠枕一侧的端点">
+                <span class="end-hint" id="nut-hint" aria-live="polite"></span>
+              </label>
+              <label class="end-field" for="reading-bridge">
+                <span class="end-label">接触带 · 靠桥端 X · mm</span>
+                <input id="reading-bridge" type="number" min="0" max="1300" step="any" inputmode="decimal" placeholder="靠桥一侧的端点">
+                <span class="end-hint" id="bridge-hint" aria-live="polite"></span>
+              </label>
               <div class="reading-actions">
-                <button class="primary" type="submit">记下读数</button>
-                <button id="remove" type="button">清除</button>
+                <button class="primary" type="submit">记下整段</button>
+                <button id="remove" type="button">清除弦位</button>
               </div>
             </div>
-            <p class="helper">沿指板轴从琴枕接触线量到该弦的品冠交点。</p>
+            <div class="end-clear-row">
+              <button id="clear-nut" class="link-button" type="button">只清靠枕端</button>
+              <button id="clear-bridge" class="link-button" type="button">只清靠桥端</button>
+              <span id="legacy-note" class="legacy-note" hidden></span>
+            </div>
+            <p class="helper">老品丝磨出平冠时，沿琴枕→弦鞍方向量接触带的两个端点：靠枕端 X 较小、靠桥端 X 较大。只有两端同时通过位置与音分允差，整段才判合格；只录一端显示“缺一端待测”，两端一合格一超差显示“跨过公差边界”，两端都超差显示“完全超差”。</p>
           </form>
           <dl id="detail" class="detail" aria-live="polite"></dl>
           <div class="matrix-wrap">
-            <table class="matrix" id="matrix" aria-label="按弦查看品位位置偏差"></table>
+            <table class="matrix" id="matrix" aria-label="按弦查看品位位置偏差与接触带整段判定"></table>
           </div>
-          <p class="helper matrix-help">表格数值为纵向位置偏差（mm）。选中弦位可查看估计音分。</p>
+          <div id="matrix-legend" class="matrix-legend" aria-label="工作表状态图例"></div>
+          <p class="helper matrix-help">格子内两行分别是靠枕端（枕）与靠桥端（桥）的纵向偏差（mm）；点格子可在上方独立查看、改正每一端。</p>
         </div>
       </section>
     </div>

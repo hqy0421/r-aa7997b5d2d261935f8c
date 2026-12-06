@@ -1,7 +1,7 @@
-import { readProject, measurementKey, withMeasurement } from '../design/project.mjs';
+import { readProject, measurementKey, withBand } from '../design/project.mjs';
 import { sampleLabels, sampleProject } from '../design/samples.mjs';
 import { makePlan } from '../geometry/plan.mjs';
-import { makeReport } from '../inspection/report.mjs';
+import { evaluateReading, makeReport, statusLabels as statusText } from '../inspection/report.mjs';
 import { previewSvg, templateSvg } from '../template/svg.mjs';
 import { fromProjectText, loadDraft, maxFileBytes, projectText, saveDraft } from '../records/project-file.mjs';
 import { benchDesk } from './bench-desk.mjs';
@@ -22,9 +22,16 @@ const choice = byId('sample');
 const file = byId('file');
 const drawing = byId('drawing');
 const matrix = byId('matrix');
+const matrixLegend = byId('matrix-legend');
 const fretSelect = byId('fret');
 const stringSelect = byId('string');
-const readingX = byId('reading-x');
+const readingNut = byId('reading-nut');
+const readingBridge = byId('reading-bridge');
+const nutHint = byId('nut-hint');
+const bridgeHint = byId('bridge-hint');
+const legacyNote = byId('legacy-note');
+const clearNutButton = byId('clear-nut');
+const clearBridgeButton = byId('clear-bridge');
 const standardFields = [
   ['scale', '有效弦长', 250, 1200],
   ['fretCount', '品数', 1, 36, '1'],
@@ -36,10 +43,6 @@ const standardFields = [
   ['toleranceMm', '位置允差 · mm', 0.01, 10],
   ['toleranceCents', '音分允差 · cent', 0.1, 200],
 ];
-
-const statusText = {
-  pass: '合格', fail: '超差', missing: '待测', outside: '板面范围外',
-};
 
 let project;
 let plan;
@@ -110,7 +113,7 @@ function renderSetup() {
 }
 
 function renderDrawing() {
-  drawing.innerHTML = previewSvg(plan);
+  drawing.innerHTML = previewSvg(plan, report);
   const narrowestNut = Math.min(...plan.strings.map((string) => string.nutClearance));
   const narrowestEnd = Math.min(...plan.strings.map((string) => string.endClearance));
   byId('clearances').replaceChildren(
@@ -123,9 +126,64 @@ function renderDrawing() {
   byId('export').disabled = plan.conflicts.length > 0;
 }
 
+const legendItems = [
+  ['pass', '整段合格'],
+  ['full', '完全超差'],
+  ['cross', '跨过公差边界'],
+  ['partial', '缺一端待测'],
+  ['fail', '单点超差'],
+  ['outside', '板面范围外'],
+  ['missing', '待测'],
+];
+
+function renderLegend() {
+  matrixLegend.replaceChildren(...legendItems.map(([key, label]) => {
+    const chip = element('span', null);
+    chip.className = 'legend-chip';
+    const dot = element('span');
+    dot.className = `legend-dot ${key}`;
+    dot.setAttribute('aria-hidden', 'true');
+    chip.append(dot, document.createTextNode(label));
+    return chip;
+  }));
+}
+
+function bandLine(side, end) {
+  const line = element('span');
+  line.className = 'band-line';
+  const sideTag = element('span', side === 'nut' ? '枕' : '桥');
+  sideTag.className = 'band-side';
+  let value;
+  if (!end) {
+    value = element('span', '缺');
+    value.className = 'band-num band-blank';
+  } else {
+    value = element('b', signed(end.deltaMm));
+    value.className = `band-num end-${end.status}`;
+    value.title = `${statusText[end.status]} · 音分 ${end.cents === null ? '—' : `${signed(end.cents, 1)} cent`}`;
+  }
+  line.append(sideTag, value);
+  return line;
+}
+
+function cellAriaLabel(row, cell, stringNumber) {
+  const base = `${row.fret} 品 ${stringNumber} 弦，${statusText[cell.status]}`;
+  if (cell.mode !== 'band' || !cell.band) {
+    return `${base}${cell.deltaMm === null ? '' : `，${signed(cell.deltaMm)} 毫米`}`;
+  }
+  const describeEnd = (side, name) => {
+    const end = cell.band.ends[side];
+    if (!end) return `${name}未测`;
+    return `${name} X ${mm(end.measuredX)} 毫米，偏差 ${signed(end.deltaMm)} 毫米，`
+      + `音分 ${end.cents === null ? '—' : signed(end.cents, 1)}，${statusText[end.status]}`;
+  };
+  return `${base}；${describeEnd('nut', '靠枕端')}；${describeEnd('bridge', '靠桥端')}`;
+}
+
 function renderMatrix() {
-  const { pass, fail, outside, missing } = report.totals;
-  byId('counts').textContent = `${pass} 合格 · ${fail + outside} 需核对 · ${missing} 待测`;
+  const totals = report.totals;
+  byId('counts').textContent = `${totals.pass} 合格 · ${totals.full} 完全超差 · ${totals.cross} 跨边界 · `
+    + `${totals.partial} 缺一端 · ${totals.fail + totals.outside} 需核对 · ${totals.missing} 待测`;
   const head = element('thead');
   const header = element('tr');
   for (const title of ['品位', ...plan.strings.map((string) => `弦 ${string.number}`)]) {
@@ -141,12 +199,21 @@ function renderMatrix() {
     th.scope = 'row';
     tr.append(th);
     for (const [index, cell] of row.cells.entries()) {
-      const button = element('button', cell.deltaMm === null ? '·' : signed(cell.deltaMm));
+      const button = element('button');
       button.type = 'button';
       button.dataset.fret = row.fret;
       button.dataset.string = cell.stringId;
       button.className = cell.status;
-      button.setAttribute('aria-label', `${row.fret} 品 ${index + 1} 弦，${statusText[cell.status]}${cell.deltaMm === null ? '' : `，${signed(cell.deltaMm)} 毫米`}`);
+      button.setAttribute('aria-label', cellAriaLabel(row, cell, index + 1));
+      if (cell.mode === 'band' && cell.band) {
+        button.classList.add('band-cell');
+        button.append(
+          bandLine('nut', cell.band.ends.nut),
+          bandLine('bridge', cell.band.ends.bridge),
+        );
+      } else {
+        button.textContent = cell.deltaMm === null ? '·' : signed(cell.deltaMm);
+      }
       const td = element('td');
       td.append(button);
       tr.append(td);
@@ -154,10 +221,86 @@ function renderMatrix() {
     body.append(tr);
   }
   matrix.replaceChildren(head, body);
+  renderLegend();
 }
 
 function fillSelect(select, values) {
   select.replaceChildren(...values.map(([value, label]) => new Option(label, value)));
+}
+
+function detailItem(labelText, content) {
+  const item = element('div');
+  item.append(element('dt', labelText));
+  const dd = element('dd');
+  if (content instanceof Node) dd.append(content);
+  else dd.textContent = content;
+  item.append(dd);
+  return item;
+}
+
+function verdictChip(status) {
+  const chip = element('span', statusText[status] ?? '—');
+  chip.className = `verdict-chip ${status}`;
+  return chip;
+}
+
+function endSummary(cell, side, title) {
+  const box = element('span');
+  box.className = 'end-summary';
+  if (cell.mode === 'band' && cell.band) {
+    const end = cell.band.ends[side];
+    if (!end) {
+      box.append(element('span', `${title}：未记录，待补测`));
+      return box;
+    }
+    const lines = [
+      [`X ${mm(end.measuredX)} mm`, ''],
+      [`位置偏差 ${signed(end.deltaMm)} mm`, end.positionOk ? 'num-ok' : 'num-bad'],
+      [`估计音分 ${end.cents === null ? '—' : `${signed(end.cents, 1)} cent`}`,
+        end.cents === null ? '' : (Math.abs(end.cents) <= project.toleranceCents + 1e-9 ? 'num-ok' : 'num-bad')],
+    ];
+    for (const [text, cls] of lines) {
+      const line = element('span', text);
+      line.className = `end-line ${cls}`;
+      box.append(line);
+    }
+    box.append(verdictChip(end.status));
+    return box;
+  }
+  if (cell.mode === 'single' && cell.measuredX !== null) {
+    box.append(element('span', `旧版单点 X ${mm(cell.measuredX)} mm`));
+    box.append(element('span', `位置偏差 ${signed(cell.deltaMm)} mm`));
+    box.append(element('span', `估计音分 ${cell.cents === null ? '—' : `${signed(cell.cents, 1)} cent`}`));
+    box.append(verdictChip(cell.status));
+    return box;
+  }
+  box.append(element('span', '—'));
+  return box;
+}
+
+function updateEndHint(input, hint, side) {
+  if (input.value === '') {
+    hint.textContent = '';
+    hint.className = 'end-hint';
+    return;
+  }
+  const x = input.valueAsNumber;
+  const string = plan.strings.find((item) => item.id === selected.stringId);
+  const fret = plan.frets[selected.fret - 1];
+  if (!Number.isFinite(x) || !string || !fret) {
+    hint.textContent = '请输入有效毫米值。';
+    hint.className = 'end-hint hint-fail';
+    return;
+  }
+  const result = evaluateReading(project, plan, fret, string, x);
+  if (result.status === 'outside') {
+    hint.textContent = `超出板面/弦鞍范围（目标 X ${mm(result.idealX)}）`;
+  } else {
+    const position = result.positionOk ? '位置✓' : '位置✗';
+    const cents = result.cents === null ? '音分—' : `音分${result.cents >= 0 ? '+' : ''}${result.cents.toFixed(1)}✓/✗`;
+    hint.textContent = `Δ ${signed(result.deltaMm)} mm · ${position} · ${cents} · ${statusText[result.status]}`;
+  }
+  hint.className = `end-hint hint-${result.status}`;
 }
 
 function renderSelection() {
@@ -165,19 +308,46 @@ function renderSelection() {
   const cell = report.rows[selected.fret - 1].cells[string.number - 1];
   fretSelect.value = selected.fret;
   stringSelect.value = selected.stringId;
-  readingX.value = cell.measuredX ?? '';
+
+  if (cell.mode === 'band' && cell.band) {
+    readingNut.value = cell.band.ends.nut?.measuredX ?? '';
+    readingBridge.value = cell.band.ends.bridge?.measuredX ?? '';
+    legacyNote.hidden = true;
+    legacyNote.textContent = '';
+    clearNutButton.disabled = !cell.band.ends.nut;
+    clearBridgeButton.disabled = !cell.band.ends.bridge;
+  } else {
+    readingNut.value = '';
+    readingBridge.value = '';
+    clearNutButton.disabled = true;
+    clearBridgeButton.disabled = true;
+    if (cell.mode === 'single' && cell.measuredX !== null) {
+      legacyNote.hidden = false;
+      legacyNote.textContent = `该弦位是旧版单点读数（X ${mm(cell.measuredX)} mm，${statusText[cell.status]}）；在上方补录靠枕、靠桥两端后即转为接触带记录。`;
+    } else {
+      legacyNote.hidden = true;
+      legacyNote.textContent = '';
+    }
+  }
   byId('remove').disabled = cell.measuredX === null;
-  const values = [
-    ['目标 X', `${mm(cell.idealX)} mm`],
-    ['位置偏差', cell.deltaMm === null ? '—' : `${signed(cell.deltaMm)} mm`],
-    ['估计音分', cell.cents === null ? '—' : `${signed(cell.cents, 1)} cent`],
-    ['结果', statusText[cell.status]],
-  ];
-  byId('detail').replaceChildren(...values.map(([label, value]) => {
-    const item = element('div');
-    item.append(element('dt', label), element('dd', value));
-    return item;
-  }));
+  updateEndHint(readingNut, nutHint, 'nut');
+  updateEndHint(readingBridge, bridgeHint, 'bridge');
+
+  const resultContent = document.createDocumentFragment();
+  resultContent.append(verdictChip(cell.status));
+  if (cell.mode === 'band' && cell.band) {
+    const count = cell.band.recorded.length;
+    resultContent.append(element('span', count === 2 ? '两端均已记录' : `仅记录 ${count === 1 ? (cell.band.recorded[0] === 'nut' ? '靠枕端' : '靠桥端') : '0 端'}`));
+  } else if (cell.mode === 'single' && cell.measuredX !== null) {
+    resultContent.append(element('span', '旧版单点判定'));
+  }
+  byId('detail').replaceChildren(
+    detailItem('目标 X', `${mm(cell.idealX)} mm`),
+    detailItem('整段结果', resultContent),
+    detailItem('靠枕端', endSummary(cell, 'nut', '靠枕端')),
+    detailItem('靠桥端', endSummary(cell, 'bridge', '靠桥端')),
+  );
+
   const key = measurementKey(selected.stringId, selected.fret);
   for (const node of matrix.querySelectorAll('button[data-fret]')) {
     const active = measurementKey(node.dataset.string, node.dataset.fret) === key;
@@ -185,6 +355,9 @@ function renderSelection() {
   }
   for (const node of drawing.querySelectorAll('.crossing')) {
     node.classList.toggle('active', measurementKey(node.dataset.string, node.dataset.fret) === key);
+  }
+  for (const node of drawing.querySelectorAll('.band-group')) {
+    node.classList.toggle('active', node.dataset.bandKey === key);
   }
 }
 
@@ -267,13 +440,55 @@ for (const select of [fretSelect, stringSelect]) {
   });
 }
 
+function readEndInput(input) {
+  return input.value === '' ? null : input.valueAsNumber;
+}
+
 byId('reading').addEventListener('submit', (event) => {
   event.preventDefault();
-  commit(withMeasurement(project, selected, readingX.valueAsNumber), '已记录实测位置。');
+  const nut = readEndInput(readingNut);
+  const bridge = readEndInput(readingBridge);
+  try {
+    const next = withBand(project, selected, { nut, bridge });
+    let message;
+    if (nut === null && bridge === null) message = '已清除该弦位的接触带记录。';
+    else if (nut !== null && bridge !== null) message = '已记录靠枕端与靠桥端，整段判定已更新。';
+    else if (nut !== null) message = '已记录靠枕端；靠桥端仍缺，状态为“缺一端待测”。';
+    else message = '已记录靠桥端；靠枕端仍缺，状态为“缺一端待测”。';
+    commit(next, message);
+  } catch (error) {
+    notify(error.message, 'warning', true);
+  }
 });
 byId('remove').addEventListener('click', () => {
-  commit(withMeasurement(project, selected, null), '已移除该弦位读数。');
+  commit(withBand(project, selected, { nut: null, bridge: null }), '已移除该弦位的全部记录。');
 });
+
+function clearOneEnd(side) {
+  const cell = report.rows[selected.fret - 1].cells[
+    plan.strings.findIndex((item) => item.id === selected.stringId)];
+  if (cell.mode !== 'band' || !cell.band) return;
+  const otherSide = side === 'nut' ? 'bridge' : 'nut';
+  const sideName = side === 'nut' ? '靠枕端' : '靠桥端';
+  const otherName = otherSide === 'nut' ? '靠枕端' : '靠桥端';
+  const current = {
+    nut: cell.band.ends.nut?.measuredX ?? null,
+    bridge: cell.band.ends.bridge?.measuredX ?? null,
+  };
+  const otherRetained = current[otherSide] !== null;
+  current[side] = null;
+  try {
+    commit(withBand(project, selected, current), otherRetained
+      ? `已只清${sideName}，${otherName}记录保留。`
+      : `已清除${sideName}；该弦位已无端点记录，回到待测。`);
+  } catch (error) {
+    notify(error.message, 'warning', true);
+  }
+}
+clearNutButton.addEventListener('click', () => clearOneEnd('nut'));
+clearBridgeButton.addEventListener('click', () => clearOneEnd('bridge'));
+readingNut.addEventListener('input', () => updateEndHint(readingNut, nutHint, 'nut'));
+readingBridge.addEventListener('input', () => updateEndHint(readingBridge, bridgeHint, 'bridge'));
 
 choice.add(new Option('载入样件…', ''));
 sampleLabels.forEach((label, index) => choice.add(new Option(label, index)));

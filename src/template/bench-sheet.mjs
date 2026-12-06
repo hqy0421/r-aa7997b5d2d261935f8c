@@ -26,7 +26,14 @@ function table(columns, rows) {
 }
 
 const fmt = value => value?.toFixed(3) ?? "—";
-const label = { pass: "合格", fail: "超差", outside: "板面范围外", missing: "待测" };
+const label = { pass: "合格", full: "完全超差", cross: "跨过公差边界", partial: "缺一端待测",
+  fail: "超差", outside: "板面范围外", missing: "待测" };
+
+function endText(cell, side) {
+  if (cell.mode !== "band" || !cell.band) return "—";
+  const end = cell.band.ends[side];
+  return end ? fmt(end.measuredX) : "未测";
+}
 
 export function benchSheet(project, plan, report, job) {
   const facts = [
@@ -35,7 +42,10 @@ export function benchSheet(project, plan, report, job) {
   ];
   const settings = facts.map(([key, value]) => "<dt>" + escape(key) + "</dt><dd>" + escape(value) + "</dd>").join("");
   const checked = report.rows.flatMap(row => row.cells.map((cell, index) => [row.fret, index + 1,
-    fmt(cell.idealX), fmt(cell.measuredX), fmt(cell.deltaMm), fmt(cell.cents), label[cell.status]]));
+    fmt(cell.idealX),
+    cell.mode === "single" && cell.measuredX !== null ? fmt(cell.measuredX) : endText(cell, "nut"),
+    cell.mode === "band" ? endText(cell, "bridge") : "—",
+    fmt(cell.deltaMm), fmt(cell.cents), label[cell.status] ?? cell.status]));
   const spacing = fretSpacing(plan).map(row => [row.title, fmt(row.x), fmt(row.gap), fmt(row.width), fmt(row.edge)]);
   const issues = plan.conflicts.length ? "<ul>" + plan.conflicts.map(note => "<li>" + escape(note) + "</li>").join("") + "</ul>" :
     "<p>当前平面装配几何没有越界。</p>";
@@ -45,5 +55,5 @@ export function benchSheet(project, plan, report, job) {
     (job?.message ? "<p>" + escape(job.message) + "</p>" : "") +
     "</header><h2>装配</h2>" + issues + "<h2>各品间距与板边</h2>" +
     table(["位置", "从枕侧 mm", "与前站间距 mm", "板宽 mm", "最小弦侧余量 mm"], spacing) +
-    "<h2>实测</h2>" + table(["品位", "弦", "目标 mm", "实测 mm", "偏差 mm", "估计音分", "结果"], checked) + "</main></html>";
+    "<h2>实测</h2>" + table(["品位", "弦", "目标 mm", "靠枕端/单点 mm", "靠桥端 mm", "偏差 mm", "估计音分", "整段结果"], checked) + "</main></html>";
 }

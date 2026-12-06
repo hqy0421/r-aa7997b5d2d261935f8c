@@ -3,15 +3,29 @@ import { benchSheet } from "../template/bench-sheet.mjs";
 import { button, download, input, label, mm, node, notify, panel, select, stat, statusLabels, table } from "./widgets.mjs";
 
 function aggregate(list, name) {
-  return table([name, "应测", "已测", "合格", "超差", "越界", "均偏差 mm", "RMS mm"], list.map(item =>
-    [item.title, item.total, item.read, item.pass, item.fail, item.out, mm(item.average), mm(item.rms)]));
+  return table([name, "应测", "已测", "合格", "完全超差", "跨边界", "缺一端", "单点超差", "越界", "均偏差 mm", "RMS mm"],
+    list.map(item =>
+      [item.title, item.total, item.read, item.pass, item.full, item.cross, item.partial,
+        item.fail, item.out, mm(item.average), mm(item.rms)]));
+}
+
+function endCell(end) {
+  if (!end) return node("span", "未测", { class: "num-mute" });
+  const span = node("span", `${mm(end.measuredX)} · ${statusLabels[end.status]}`,
+    { class: end.status === "pass" ? "num-ok" : "num-bad" });
+  return span;
 }
 
 function actualTable(list, numbers, selectRow) {
-  return table(["品位 / 弦", "目标 X", "实测 X", "偏差 mm", "估计音分", "状态"], list.map(row => [
-    button("第 " + row.fret + " 品 / 弦 " + numbers.get(row.stringId), () => selectRow(row)),
-    mm(row.idealX), mm(row.measuredX), mm(row.deltaMm), mm(row.cents), statusLabels[row.status],
-  ]));
+  return table(["品位 / 弦", "目标 X", "靠枕端 X / 判定", "靠桥端 X / 判定", "代表偏差 mm", "估计音分", "整段判定"],
+    list.map(row => [
+      button("第 " + row.fret + " 品 / 弦 " + numbers.get(row.stringId), () => selectRow(row)),
+      mm(row.idealX),
+      row.mode === "band" ? endCell(row.band.ends.nut) : node("span", row.measuredX === null ? "—" : mm(row.measuredX) + "（单点）"),
+      row.mode === "band" ? endCell(row.band.ends.bridge) : node("span", "—", { class: "num-mute" }),
+      mm(row.deltaMm), mm(row.cents),
+      node("span", statusLabels[row.status] ?? "—", { class: `verdict-chip ${row.status}` }),
+    ]));
 }
 
 export function inspectionDesk(dialog, project, plan, report, go) {
@@ -32,10 +46,11 @@ export function inspectionDesk(dialog, project, plan, report, go) {
   });
   controls.append(label("读数范围", by), label("弦", wire), label("读数状态", state),
     label("开始品", minimum), label("结束品", maximum), print);
-  panel(dialog, "实测核对台", "把品位与弦的读数放到同一张核对表，点开超差项可回到对应交点。");
+  panel(dialog, "实测核对台", "平冠接触带按靠枕、靠桥两端核对；整段同时通过位置与音分允差才计合格。");
   dialog.append(stats, controls, notice, tableArea, outliers);
-  stats.append(stat("应测交点", data.all.total), stat("取得读数", data.all.read), stat("合格", data.all.pass),
-    stat("越界或超差", data.all.fail + data.all.out));
+  stats.append(stat("应测交点", data.all.total), stat("取得记录", data.all.read),
+    stat("合格", data.all.pass), stat("完全超差", data.all.full), stat("跨边界", data.all.cross),
+    stat("缺一端待测", data.all.partial), stat("需核对", data.all.fail + data.all.out + data.all.full + data.all.cross));
 
   function selectRow(row) {
     dialog.close();
@@ -57,8 +72,8 @@ export function inspectionDesk(dialog, project, plan, report, go) {
       else if (layout === "fret") tableArea.replaceChildren(aggregate(data.frets, "品位"));
       else tableArea.replaceChildren(filtered.length ? actualTable(filtered, needles, selectRow) : node("p", "没有符合条件的读数。"));
       outliers.replaceChildren(node("h3", "偏差优先复查"), extremes.length ? actualTable(extremes, needles, selectRow) :
-        node("p", "当前范围暂无超差或越界的已录读数。"));
-      notify(notice, "已超差与尚未录入的弦位分开统计。");
+        node("p", "当前范围暂无超差或跨边界的已录读数。"));
+      notify(notice, "完全超差、跨过公差边界与缺一端待测分开统计。");
     } catch (error) {
       tableArea.replaceChildren();
       outliers.replaceChildren();

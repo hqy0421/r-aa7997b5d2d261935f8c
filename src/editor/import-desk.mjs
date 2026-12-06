@@ -1,6 +1,15 @@
 import { checkMeasurementCsv, measurementCsv, mergeReadings } from "../inspection/measurements.mjs";
 import { button, download, input, label, mm, node, notify, panel, select, table } from "./widgets.mjs";
 
+function readingSummary(row) {
+  if (!row) return "—";
+  if (row.x !== undefined) return "单点 X " + mm(row.x);
+  const parts = [];
+  if (row.xNut !== undefined) parts.push("枕 " + mm(row.xNut));
+  if (row.xBridge !== undefined) parts.push("桥 " + mm(row.xBridge));
+  return parts.join(" / ") || "—";
+}
+
 export function importDesk(dialog, model, apply) {
   const file = input("file", "", { accept: ".csv,text/csv" });
   const text = node("textarea", null, { maxlength: "64000", rows: "8", spellcheck: "false" });
@@ -43,8 +52,8 @@ export function importDesk(dialog, model, apply) {
         uploaded = text.value;
         merge.disabled = false;
       }
-      if (data.readings.length) output.append(table(["弦", "品位", "源表读数", "当前读数"],
-        data.readings.map(row => [row.stringId, row.fret, mm(row.x), mm(row.previous)])));
+      if (data.readings.length) output.append(table(["弦", "品位", "源表读数", "工件现有记录"],
+        data.readings.map(row => [row.stringId, row.fret, readingSummary(row), readingSummary(row.previous)])));
     } catch (error) {
       notify(notice, error.message, true);
     }

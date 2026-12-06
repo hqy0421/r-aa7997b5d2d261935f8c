@@ -82,4 +82,12 @@ export function download(name, data, media) {
 }
 
 export const mm = value => typeof value === "number" ? value.toFixed(3) : "—";
-export const statusLabels = { pass: "合格", fail: "超差", outside: "板面范围外", missing: "待测" };
+export const statusLabels = {
+  pass: "合格",
+  full: "完全超差",
+  cross: "跨过公差边界",
+  partial: "缺一端待测",
+  fail: "超差",
+  outside: "板面范围外",
+  missing: "待测",
+};

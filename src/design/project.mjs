@@ -64,11 +64,20 @@ export function readProject(raw) {
       const key = measurementKey(reading.stringId, reading.fret);
       if (keys.has(key)) throw new Error('同一弦位出现两条实测读数。');
       keys.add(key);
-      return {
-        stringId: reading.stringId,
-        fret: reading.fret,
-        x: bounded(reading.x, 0, 1300, '实测位置'),
-      };
+      // 旧版单点读数只有 x；平冠接触带记录可有 xNut（靠枕端）与 xBridge（靠桥端），
+      // 两端都允许只录其一（缺一端待测），但至少要有一个位置值。
+      const hasX = reading.x !== undefined && reading.x !== null;
+      const hasNut = reading.xNut !== undefined && reading.xNut !== null;
+      const hasBridge = reading.xBridge !== undefined && reading.xBridge !== null;
+      if (!hasX && !hasNut && !hasBridge) throw new Error('有实测读数没有任何位置值。');
+      const row = { stringId: reading.stringId, fret: reading.fret };
+      if (hasX) row.x = bounded(reading.x, 0, 1300, '实测位置');
+      if (hasNut) row.xNut = bounded(reading.xNut, 0, 1300, '接触带靠枕端位置');
+      if (hasBridge) row.xBridge = bounded(reading.xBridge, 0, 1300, '接触带靠桥端位置');
+      if (hasNut && hasBridge && row.xNut > row.xBridge + 1e-9) {
+        throw new Error('接触带靠枕端位置不能大于靠桥端位置（X 从琴枕朝弦鞍递增）。');
+      }
+      return row;
     });
   return project;
 }
@@ -80,4 +89,33 @@ export function withMeasurement(project, selection, x) {
   );
   if (x !== null) measurements.push({ stringId, fret, x });
   return readProject({ ...project, measurements });
+}
+
+// 记录一条平冠接触带的两端。ends.nut / ends.bridge 为毫米 X 或 null（该端未测）；
+// 两端都为 null 时移除该弦位的全部记录（含旧版单点读数）。
+export function withBand(project, selection, ends) {
+  const { stringId, fret } = selection;
+  const nut = ends?.nut ?? null;
+  const bridge = ends?.bridge ?? null;
+  const measurements = project.measurements.filter(
+    (row) => row.stringId !== stringId || row.fret !== fret,
+  );
+  if (nut !== null || bridge !== null) {
+    const row = { stringId, fret };
+    if (nut !== null) row.xNut = nut;
+    if (bridge !== null) row.xBridge = bridge;
+    measurements.push(row);
+  }
+  return readProject({ ...project, measurements });
+}
+
+export function rowEnds(row) {
+  return {
+    nut: row?.xNut ?? null,
+    bridge: row?.xBridge ?? null,
+  };
+}
+
+export function isBandRow(row) {
+  return Boolean(row && (row.xNut !== undefined || row.xBridge !== undefined));
 }
